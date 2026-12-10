@@ -1,6 +1,7 @@
 import type { CustomerRepository } from '../../../modules/customers/application/ports/customer-repository';
 import type { UserRepository } from '../../../modules/identity/application/ports/user-repository';
 import type { LoanRepository } from '../../../modules/loans/application/ports/loan-repository';
+import type { RequestListReader } from '../../../modules/rescheduling/application/ports/request-list-reader';
 import type {
   ReschedulingHistoryReader,
   ReschedulingRepository,
@@ -14,6 +15,7 @@ export interface TransactionRepositories {
   readonly loans: LoanRepository;
   readonly requests: ReschedulingRepository;
   readonly history: ReschedulingHistoryReader;
+  readonly requestList: RequestListReader;
 }
 
 export interface UnitOfWork {

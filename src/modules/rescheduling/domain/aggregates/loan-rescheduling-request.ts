@@ -290,15 +290,20 @@ export class LoanReschedulingRequest {
     };
   }
 
-  finalize(action: StatusAction): void {
+  finalTermsForFinalization(actor: User): RepaymentTerms {
     this.#requireStatus(Status.APPROVED);
-    this.#assertAssignedReviewer(action.actor);
+    this.#assertAssignedReviewer(actor);
     if (this.#state.finalTerms === null) {
       throw new DomainError(
         'FINAL_TERMS_REQUIRED',
         'Finalization requires complete final terms.',
       );
     }
+    return this.#state.finalTerms;
+  }
+
+  finalize(action: StatusAction): void {
+    this.finalTermsForFinalization(action.actor);
     this.#transition(Status.RESCHEDULED, 'finalizedAt', action);
   }
 

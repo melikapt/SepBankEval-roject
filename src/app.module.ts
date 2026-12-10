@@ -2,7 +2,8 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import * as Joi from 'joi';
 import { databaseEnvironmentFields } from './config/database-environment';
-import { PersistenceModule } from './shared/infrastructure/database/persistence.module';
+import { LoansApplicationModule } from './modules/loans/loans-application.module';
+import { ReschedulingApplicationModule } from './modules/rescheduling/rescheduling-application.module';
 import { HealthController } from './shared/presentation/health.controller';
 
 @Module({
@@ -24,7 +25,8 @@ import { HealthController } from './shared/presentation/health.controller';
           }),
       }),
     }),
-    PersistenceModule,
+    LoansApplicationModule,
+    ReschedulingApplicationModule,
   ],
   controllers: [HealthController],
 })

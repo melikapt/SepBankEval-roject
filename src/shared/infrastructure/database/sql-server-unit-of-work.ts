@@ -2,6 +2,7 @@ import type { DataSource } from 'typeorm';
 import { SqlServerCustomerRepository } from '../../../modules/customers/infrastructure/persistence/repositories/sql-server-customer-repository';
 import { SqlServerUserRepository } from '../../../modules/identity/infrastructure/persistence/repositories/sql-server-user-repository';
 import { SqlServerLoanRepository } from '../../../modules/loans/infrastructure/persistence/repositories/sql-server-loan-repository';
+import { SqlServerRequestListReader } from '../../../modules/rescheduling/infrastructure/persistence/repositories/sql-server-request-list-reader';
 import { SqlServerReschedulingRepository } from '../../../modules/rescheduling/infrastructure/persistence/repositories/sql-server-rescheduling-repository';
 import type {
   TransactionRepositories,
@@ -33,6 +34,7 @@ export class SqlServerUnitOfWork implements UnitOfWork {
             loans: new SqlServerLoanRepository(scope),
             requests,
             history: requests,
+            requestList: new SqlServerRequestListReader(scope),
           });
           scope.assertCommittable();
           return result;
