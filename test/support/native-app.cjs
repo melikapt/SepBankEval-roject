@@ -1,13 +1,16 @@
 // Run the compiled bootstrap under Node's real module loader. Jest CommonJS
 // cannot load the ESM dependency reached by the Fastify middleware adapter.
-const { createHttpApplication } = require('../../dist/bootstrap.js');
+const {
+  createHttpApplication,
+  listenHttpApplication,
+} = require('../../dist/bootstrap.js');
 
 async function main() {
   const app = await createHttpApplication();
   const mode = process.argv[2];
   try {
     if (mode === 'listen') {
-      await app.listen(0, '127.0.0.1');
+      await listenHttpApplication(app);
     } else {
       await app.init();
       await app.getHttpAdapter().getInstance().ready();
@@ -45,7 +48,7 @@ async function main() {
     }
   });
   const address = mode === 'listen' ? app.getHttpServer().address() : null;
-  process.send({ type: 'ready', port: address?.port });
+  process.send({ type: 'ready', port: address?.port, host: address?.address });
 }
 
 void main().catch(() => {

@@ -1,12 +1,10 @@
 import { Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { createHttpApplication } from './bootstrap';
+import { createHttpApplication, listenHttpApplication } from './bootstrap';
 
 async function bootstrap(): Promise<void> {
   const app = await createHttpApplication();
   app.enableShutdownHooks();
-  const config = app.get(ConfigService);
-  await app.listen(config.get<number>('PORT', 3000), '0.0.0.0');
+  await listenHttpApplication(app);
 }
 
 void bootstrap().catch(() => {

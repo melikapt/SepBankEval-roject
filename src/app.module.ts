@@ -15,6 +15,7 @@ import { HealthController } from './shared/presentation/health.controller';
           .valid('development', 'test', 'production')
           .default('development'),
         PORT: Joi.number().port().default(3000),
+        API_HOST: Joi.string().ip({ cidr: 'forbidden' }).default('127.0.0.1'),
         API_PREFIX: Joi.string().default('api/v1'),
         ...databaseEnvironmentFields,
         MOCK_AUTH_ENABLED: Joi.boolean()

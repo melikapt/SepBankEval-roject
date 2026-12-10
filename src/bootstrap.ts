@@ -28,3 +28,11 @@ export async function createHttpApplication(): Promise<NestFastifyApplication> {
     configureSwagger(app);
   return app;
 }
+
+export async function listenHttpApplication(app: NestFastifyApplication) {
+  const config = app.get(ConfigService);
+  return app.listen(
+    config.getOrThrow<number>('PORT'),
+    config.getOrThrow<string>('API_HOST'),
+  );
+}

@@ -1,141 +1,45 @@
 import { randomUUID } from 'node:crypto';
 import type { OpenAPIObject } from '@nestjs/swagger';
-import { Loan } from '../../src/modules/loans/domain/loan';
 import type { LoanDetails } from '../../src/modules/loans/application/models/loan-details';
 import type {
   HistoryEntry,
   RequestDetails,
 } from '../../src/modules/rescheduling/application/models/request-details';
 import type { RequestListPage } from '../../src/modules/rescheduling/application/models/request-list';
-import { Money } from '../../src/shared/domain/value-objects/money';
-import { RepaymentPeriod } from '../../src/shared/domain/value-objects/repayment-period';
-import { RepaymentTerms } from '../../src/shared/domain/value-objects/repayment-terms';
-import {
-  developmentIds,
-  seedDevelopment,
-} from '../../src/shared/infrastructure/database/seeds/development-seed';
-import { provisionTestDatabase } from '../integration/sqlserver-test-database';
 import { startNativeApp, type NativeApp } from '../support/native-app';
 
-const ids = developmentIds;
-const prefix = '/api/v1';
-const listPath = '/rescheduling-requests';
-const requestPath = (id: string, action?: string) =>
-  `${listPath}/${id}${action ? '/' + action : ''}`;
-
-interface Call {
-  actor?: string;
-  method?: string;
-  json?: unknown;
-  raw?: string;
-  headers?: Record<string, string>;
-}
-
-function call(
-  app: NativeApp,
-  path: string,
-  options: Call = {},
-): Promise<Response> {
-  const headers = { ...options.headers };
-  if (options.actor !== undefined) headers['X-User-Id'] = options.actor;
-  const body =
-    options.raw ??
-    (options.json === undefined ? undefined : JSON.stringify(options.json));
-  if (body !== undefined) headers['content-type'] ??= 'application/json';
-  return fetch(app.url + prefix + path, {
-    method: options.method ?? 'GET',
-    headers,
-    body,
-  });
-}
-
-async function expectError(
-  response: Response,
-  status: number,
-  code: string,
-): Promise<void> {
-  const body: unknown = await response.json();
-  expect(response.status).toBe(status);
-  expect(body).toMatchObject({
-    statusCode: status,
-    code,
-    message: expect.any(String),
-    requestId: expect.any(String),
-    path: expect.any(String),
-    timestamp: expect.any(String),
-  });
-  expect(body).not.toHaveProperty('stack');
-}
-
-async function ok<T>(response: Response, status = 200): Promise<T> {
-  const data: unknown = await response.json();
-  expect(response.status).toBe(status);
-  return data as T;
-}
-
-function post(app: NativeApp, path: string, actor: string, json?: unknown) {
-  return call(app, path, { actor, method: 'POST', json });
-}
-
-const completeDraft = {
-  reason: 'Reason for rescheduling',
-  proposedPeriodMonths: 18,
-  proposedConditions: 'Monthly installments',
-};
-
+import {
+  call,
+  completeDraft,
+  expectError,
+  ids,
+  listPath,
+  ok,
+  post,
+  prefix,
+  putTerms,
+  requestPath,
+  startDatabaseHttp,
+} from '../support/http-test-app';
 describe('Compiled Fastify HTTP API with SQL Server', () => {
-  let db: Awaited<ReturnType<typeof provisionTestDatabase>>;
+  let db: Awaited<ReturnType<typeof startDatabaseHttp>>;
   let app: NativeApp;
   const inactiveId = randomUUID();
-  const exactLoanId = randomUUID();
+  let exactLoanId: string;
   const exactDebt = '9999999999999999999';
 
   beforeAll(async () => {
-    db = await provisionTestDatabase();
-    await db.source.runMigrations();
-    await seedDevelopment(db.source);
-    const database = db.source.options.database;
-    if (
-      typeof database !== 'string' ||
-      !database.startsWith('loan_rescheduling_test_')
-    ) {
-      throw new Error(
-        'HTTP smoke verification requires a disposable database.',
-      );
-    }
+    db = await startDatabaseHttp();
+    app = db.app;
     await db.source.query(
       "INSERT INTO dbo.users (id, customer_id, display_name, [role], is_active, created_at) SELECT @0, customer_id, N'Inactive test user', [role], 0, created_at FROM dbo.users WHERE id = @1",
       [inactiveId, ids.userA],
     );
-    await db.unitOfWork.run(({ loans }) =>
-      loans.insert(
-        Loan.create({
-          id: exactLoanId,
-          customerId: ids.customerA,
-          loanNumber: 'HTTP-EXACT',
-          principalAmount: Money.fromDecimalString(exactDebt),
-          outstandingDebt: Money.fromDecimalString(exactDebt),
-          repaymentTerms: RepaymentTerms.create(
-            RepaymentPeriod.inMonths(24),
-            'Current terms',
-          ),
-          createdAt: new Date('2026-03-01T04:05:06.789Z'),
-        }),
-      ),
-    );
-    app = await startNativeApp('listen', {
-      NODE_ENV: 'development',
-      MOCK_AUTH_ENABLED: 'true',
-      DB_DATABASE: database,
-    });
+    exactLoanId = await db.createLoan(exactDebt);
   });
 
   afterAll(async () => {
-    try {
-      await app?.close();
-    } finally {
-      await db?.dispose();
-    }
+    await db?.dispose();
   });
 
   it('exposes health without any header and rejects invalid identities on protected routes', async () => {
@@ -244,7 +148,28 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
     );
   });
 
+  async function checkPersisted(
+    details: RequestDetails,
+    version: number,
+    entryCount: number,
+  ) {
+    const stored = await db.persistedRequest(details.id);
+    expect(stored.details).toEqual(details);
+    expect(details.version).toBe(version);
+    expect(details.updatedAt).toMatch(/\.\d{3}Z$/u);
+    expect(details.updatedAt >= details.createdAt).toBe(true);
+    expect(stored.history.map(({ sequence }) => sequence)).toEqual(
+      Array.from({ length: entryCount }, (_, index) => index + 1),
+    );
+    return stored;
+  }
+
   it('approves and finalizes an exact-value request through the real routes', async () => {
+    const loanPath = `/loans/${exactLoanId}`;
+    const originalLoan = await db.persistedLoan(exactLoanId);
+    expect(await ok(await call(app, loanPath, { actor: ids.userA }))).toEqual(
+      originalLoan,
+    );
     const draft = await ok<RequestDetails>(
       await post(app, listPath, ids.userA, {
         loanId: exactLoanId,
@@ -254,12 +179,16 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
     );
     const path = requestPath(draft.id);
     expect(draft).toMatchObject({
+      status: 'DRAFT',
       outstandingDebt: exactDebt,
+      createdBy: ids.userA,
       proposedPeriodMonths: 18,
       proposedConditions: null,
       reviewerId: null,
       submittedAt: null,
+      updatedAt: draft.createdAt,
     });
+    await checkPersisted(draft, 1, 1);
     await expectError(
       await post(app, listPath, ids.userA, { loanId: exactLoanId }),
       409,
@@ -280,58 +209,72 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       422,
       'INCOMPLETE_REQUEST',
     );
-    const changed = await ok<RequestDetails>(
-      await call(app, path, {
-        actor: ids.userA,
-        method: 'PATCH',
-        json: { proposedConditions: 'Monthly', reason: 'Reason' },
-      }),
+    await checkPersisted(draft, 1, 1);
+
+    const patch = (json: object) =>
+      call(app, path, { actor: ids.userA, method: 'PATCH', json });
+    const conditions = await ok<RequestDetails>(
+      await patch({ proposedConditions: 'Monthly' }),
     );
-    expect(changed).toMatchObject({
+    expect(conditions).toMatchObject({
       proposedPeriodMonths: 18,
       proposedConditions: 'Monthly',
-      outstandingDebt: exactDebt,
+      reason: null,
     });
+    await checkPersisted(conditions, 2, 1);
+    const reason = await ok<RequestDetails>(await patch({ reason: 'Reason' }));
+    expect(reason).toMatchObject({
+      proposedPeriodMonths: 18,
+      proposedConditions: 'Monthly',
+      reason: 'Reason',
+    });
+    await checkPersisted(reason, 3, 1);
     const cleared = await ok<RequestDetails>(
-      await call(app, path, {
-        actor: ids.userA,
-        method: 'PATCH',
-        json: { proposedConditions: null },
-      }),
+      await patch({ proposedConditions: null }),
     );
     expect(cleared).toMatchObject({
       proposedPeriodMonths: 18,
       proposedConditions: null,
       reason: 'Reason',
     });
+    await checkPersisted(cleared, 4, 1);
     await expectError(
-      await call(app, path, {
-        actor: ids.userA,
-        method: 'PATCH',
-        json: { proposedConditions: '' },
-      }),
+      await patch({ proposedConditions: '' }),
       400,
       'VALIDATION_ERROR',
     );
-    await expectError(
-      await call(app, path, {
-        actor: ids.userA,
-        method: 'PATCH',
-        json: { version: 3 },
-      }),
-      400,
-      'VALIDATION_ERROR',
-    );
-    await ok(
-      await call(app, path, {
-        actor: ids.userA,
-        method: 'PATCH',
-        json: { proposedConditions: 'Monthly' },
+    await expectError(await patch({ version: 3 }), 400, 'VALIDATION_ERROR');
+    await checkPersisted(cleared, 4, 1);
+    const clearedPeriod = await ok<RequestDetails>(
+      await patch({
+        proposedPeriodMonths: null,
+        proposedConditions: 'Monthly',
       }),
     );
-    expect(
-      await ok(await post(app, path + '/submit', ids.userA, {})),
-    ).toMatchObject({ status: 'PENDING_REVIEW', outstandingDebt: exactDebt });
+    expect(clearedPeriod).toMatchObject({
+      proposedPeriodMonths: null,
+      proposedConditions: 'Monthly',
+      reason: 'Reason',
+    });
+    await checkPersisted(clearedPeriod, 5, 1);
+    const complete = await ok<RequestDetails>(
+      await patch({ proposedPeriodMonths: 18 }),
+    );
+    expect(complete).toMatchObject({
+      proposedPeriodMonths: 18,
+      proposedConditions: 'Monthly',
+      reason: 'Reason',
+    });
+    await checkPersisted(complete, 6, 1);
+    const submitted = await ok<RequestDetails>(
+      await post(app, path + '/submit', ids.userA, {}),
+    );
+    expect(submitted).toMatchObject({
+      status: 'PENDING_REVIEW',
+      outstandingDebt: exactDebt,
+      updatedAt: submitted.submittedAt,
+    });
+    await checkPersisted(submitted, 7, 2);
     await expectError(
       await call(app, path + '/start-review', {
         actor: ids.userA,
@@ -341,21 +284,39 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       403,
       'FORBIDDEN',
     );
-    expect(
-      await ok(await post(app, path + '/start-review', ids.reviewerA)),
-    ).toMatchObject({ status: 'UNDER_REVIEW', reviewerId: ids.reviewerA });
+    const review = await ok<RequestDetails>(
+      await post(app, path + '/start-review', ids.reviewerA),
+    );
+    expect(review).toMatchObject({
+      status: 'UNDER_REVIEW',
+      reviewerId: ids.reviewerA,
+      updatedAt: review.reviewStartedAt,
+    });
+    await checkPersisted(review, 8, 3);
     await expectError(
       await post(app, path + '/approve', ids.reviewerB),
       403,
       'FORBIDDEN',
     );
-    expect(
-      await ok(await post(app, path + '/approve', ids.reviewerA)),
-    ).toMatchObject({ status: 'APPROVED' });
+    const decision = await ok<RequestDetails>(
+      await post(app, path + '/approve', ids.reviewerA),
+    );
+    expect(decision).toMatchObject({
+      status: 'APPROVED',
+      updatedAt: decision.decidedAt,
+      finalizedAt: null,
+      finalPeriodMonths: null,
+    });
+    await checkPersisted(decision, 9, 4);
     await expectError(
       await post(app, path + '/finalize', ids.reviewerA),
       422,
       'FINAL_TERMS_REQUIRED',
+    );
+    await expectError(
+      await putTerms(db, path, { periodMonths: 0, conditions: 'Invalid' }),
+      400,
+      'VALIDATION_ERROR',
     );
     await expectError(
       await call(app, path + '/final-terms', {
@@ -366,23 +327,19 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       400,
       'VALIDATION_ERROR',
     );
-    const finalTerms = { periodMonths: 24, conditions: 'Final monthly terms' };
-    const approved = await ok<RequestDetails>(
-      await call(app, path + '/final-terms', {
-        method: 'PUT',
-        actor: ids.reviewerA,
-        json: finalTerms,
-      }),
-    );
-    expect(
-      await ok(
-        await call(app, path + '/final-terms', {
-          method: 'PUT',
-          actor: ids.reviewerA,
-          json: finalTerms,
-        }),
-      ),
-    ).toEqual(approved);
+    await checkPersisted(decision, 9, 4);
+
+    const terms = { periodMonths: 36, conditions: 'Final monthly terms' };
+    const approved = await ok<RequestDetails>(await putTerms(db, path, terms));
+    const beforeRetry = await checkPersisted(approved, 10, 4);
+    expect(approved).toMatchObject({
+      finalPeriodMonths: terms.periodMonths,
+      finalConditions: terms.conditions,
+      decidedAt: decision.decidedAt,
+    });
+    expect(await ok(await putTerms(db, path, terms))).toEqual(approved);
+    expect(await db.persistedRequest(draft.id)).toEqual(beforeRetry);
+    expect(await db.persistedLoan(exactLoanId)).toEqual(originalLoan);
     const finalized = await ok<RequestDetails>(
       await post(app, path + '/finalize', ids.reviewerA),
     );
@@ -390,44 +347,139 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       status: 'RESCHEDULED',
       version: approved.version + 1,
       outstandingDebt: exactDebt,
-      finalConditions: finalTerms.conditions,
+      finalConditions: terms.conditions,
+      updatedAt: finalized.finalizedAt,
     });
-    expect(finalized.finalizedAt).toMatch(/\.\d{3}Z$/);
+    const storedFinal = await checkPersisted(finalized, 11, 5);
     expect(await ok(await call(app, path, { actor: ids.userA }))).toEqual(
       finalized,
     );
     const history = await ok<HistoryEntry[]>(
       await call(app, path + '/history', { actor: ids.userA }),
     );
-    expect(history.map(({ sequence }) => sequence)).toEqual([1, 2, 3, 4, 5]);
-    expect(history.at(-1)).toMatchObject({
-      newStatus: 'RESCHEDULED',
-      occurredAt: finalized.finalizedAt,
+    expect(history).toEqual(storedFinal.history);
+    expect(new Set(history.map(({ id }) => id)).size).toBe(5);
+    expect(history).toMatchObject([
+      {
+        requestId: draft.id,
+        previousStatus: null,
+        newStatus: 'DRAFT',
+        occurredAt: draft.createdAt,
+        actorId: ids.userA,
+        actorRole: 'CUSTOMER',
+        reason: null,
+      },
+      {
+        requestId: draft.id,
+        previousStatus: 'DRAFT',
+        newStatus: 'PENDING_REVIEW',
+        occurredAt: submitted.submittedAt,
+        actorId: ids.userA,
+        actorRole: 'CUSTOMER',
+        reason: null,
+      },
+      {
+        requestId: draft.id,
+        previousStatus: 'PENDING_REVIEW',
+        newStatus: 'UNDER_REVIEW',
+        occurredAt: review.reviewStartedAt,
+        actorId: ids.reviewerA,
+        actorRole: 'REVIEWER',
+        reason: null,
+      },
+      {
+        requestId: draft.id,
+        previousStatus: 'UNDER_REVIEW',
+        newStatus: 'APPROVED',
+        occurredAt: decision.decidedAt,
+        actorId: ids.reviewerA,
+        actorRole: 'REVIEWER',
+        reason: null,
+      },
+      {
+        requestId: draft.id,
+        previousStatus: 'APPROVED',
+        newStatus: 'RESCHEDULED',
+        occurredAt: finalized.finalizedAt,
+        actorId: ids.reviewerA,
+        actorRole: 'REVIEWER',
+        reason: null,
+      },
+    ]);
+    const loan = await ok<LoanDetails>(
+      await call(app, loanPath, { actor: ids.userA }),
+    );
+    expect(loan).toEqual(await db.persistedLoan(exactLoanId));
+    expect(loan).toEqual({
+      ...originalLoan,
+      repaymentPeriodMonths: terms.periodMonths,
+      repaymentConditions: terms.conditions,
+      version: originalLoan.version + 1,
+      updatedAt: finalized.finalizedAt,
     });
-    expect(
-      await ok(await call(app, `/loans/${exactLoanId}`, { actor: ids.userA })),
-    ).toMatchObject({
-      repaymentConditions: finalTerms.conditions,
-      outstandingDebt: exactDebt,
+    const filters = new URLSearchParams({
+      status: 'RESCHEDULED',
+      loanId: exactLoanId,
+      reviewerId: ids.reviewerA,
+      page: '1',
+      limit: '1',
+    });
+    const page = await ok<RequestListPage>(
+      await call(app, listPath + '?' + filters, { actor: ids.userA }),
+    );
+    expect(page.data).toMatchObject([
+      { id: draft.id, status: 'RESCHEDULED', outstandingDebt: exactDebt },
+    ]);
+    expect(page.meta).toMatchObject({
+      page: 1,
+      limit: 1,
+      total: 1,
+      totalPages: 1,
     });
     await expectError(
       await post(app, path + '/finalize', ids.reviewerA),
       409,
       'INVALID_STATUS_TRANSITION',
     );
+    await expectError(
+      await patch({ reason: 'Reopen' }),
+      409,
+      'INVALID_STATUS_TRANSITION',
+    );
+    await expectError(
+      await putTerms(db, path, terms),
+      409,
+      'INVALID_STATUS_TRANSITION',
+    );
+    expect(await db.persistedRequest(draft.id)).toEqual(storedFinal);
+    expect(await db.persistedLoan(exactLoanId)).toEqual(loan);
+    const next = await ok<RequestDetails>(
+      await post(app, listPath, ids.userA, { loanId: exactLoanId }),
+      201,
+    );
+    expect(next.id).not.toBe(draft.id);
+    expect(next).toMatchObject({ status: 'DRAFT', outstandingDebt: exactDebt });
+    await checkPersisted(next, 1, 1);
   });
 
   it('rejects a request with an assigned reviewer and a recorded nonblank reason', async () => {
-    const { id } = await ok<RequestDetails>(
-      await post(app, listPath, ids.userA, {
-        loanId: ids.extraActiveLoanA,
-        ...completeDraft,
-      }),
+    const loanId = ids.extraActiveLoanA;
+    const loan = await db.persistedLoan(loanId);
+    const draft = await ok<RequestDetails>(
+      await post(app, listPath, ids.userA, { loanId, ...completeDraft }),
       201,
     );
-    const path = requestPath(id);
-    await ok(await post(app, path + '/submit', ids.userA));
-    await ok(await post(app, path + '/start-review', ids.reviewerA));
+    const path = requestPath(draft.id);
+    await checkPersisted(draft, 1, 1);
+    const submitted = await ok<RequestDetails>(
+      await post(app, path + '/submit', ids.userA),
+    );
+    await checkPersisted(submitted, 2, 2);
+    const review = await ok<RequestDetails>(
+      await post(app, path + '/start-review', ids.reviewerA),
+    );
+    expect(review.reviewerId).toBe(ids.reviewerA);
+    await checkPersisted(review, 3, 3);
     for (const body of [undefined, {}, { reason: '  ' }, { reason: null }]) {
       await expectError(
         await post(app, path + '/reject', ids.reviewerA, body),
@@ -435,12 +487,87 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
         'REJECTION_REASON_REQUIRED',
       );
     }
-    const reason = 'Proposal unsuitable';
-    expect(
-      await ok(await post(app, path + '/reject', ids.reviewerA, { reason })),
-    ).toMatchObject({ status: 'REJECTED', rejectionReason: reason });
     await expectError(
-      await post(app, path + '/approve', ids.reviewerA),
+      await post(app, path + '/reject', ids.reviewerB, {
+        reason: 'Unassigned',
+      }),
+      403,
+      'FORBIDDEN',
+    );
+    await checkPersisted(review, 3, 3);
+    const reason = 'Proposal unsuitable';
+    const rejected = await ok<RequestDetails>(
+      await post(app, path + '/reject', ids.reviewerA, { reason }),
+    );
+    expect(rejected).toMatchObject({
+      status: 'REJECTED',
+      rejectionReason: reason,
+      updatedAt: rejected.decidedAt,
+      finalizedAt: null,
+    });
+    const stored = await checkPersisted(rejected, 4, 4);
+    const history = await ok<HistoryEntry[]>(
+      await call(app, path + '/history', { actor: ids.userA }),
+    );
+    expect(history).toEqual(stored.history);
+    expect(new Set(history.map(({ id }) => id)).size).toBe(4);
+    expect(history).toMatchObject([
+      {
+        newStatus: 'DRAFT',
+        actorId: ids.userA,
+        actorRole: 'CUSTOMER',
+        occurredAt: draft.createdAt,
+      },
+      {
+        newStatus: 'PENDING_REVIEW',
+        actorId: ids.userA,
+        actorRole: 'CUSTOMER',
+        occurredAt: submitted.submittedAt,
+      },
+      {
+        newStatus: 'UNDER_REVIEW',
+        actorId: ids.reviewerA,
+        actorRole: 'REVIEWER',
+        occurredAt: review.reviewStartedAt,
+      },
+      {
+        previousStatus: 'UNDER_REVIEW',
+        newStatus: 'REJECTED',
+        actorId: ids.reviewerA,
+        actorRole: 'REVIEWER',
+        occurredAt: rejected.decidedAt,
+        reason,
+      },
+    ]);
+    for (const action of [
+      'submit',
+      'start-review',
+      'approve',
+      'reject',
+      'finalize',
+    ]) {
+      await expectError(
+        await post(
+          app,
+          path + '/' + action,
+          action === 'submit' ? ids.userA : ids.reviewerA,
+          action === 'reject' ? { reason } : undefined,
+        ),
+        409,
+        'INVALID_STATUS_TRANSITION',
+      );
+    }
+    await expectError(
+      await call(app, path, {
+        actor: ids.userA,
+        method: 'PATCH',
+        json: { reason: 'Reopen' },
+      }),
+      409,
+      'INVALID_STATUS_TRANSITION',
+    );
+    await expectError(
+      await putTerms(db, path, { periodMonths: 30, conditions: 'Reopen' }),
       409,
       'INVALID_STATUS_TRANSITION',
     );
@@ -449,6 +576,15 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       403,
       'FORBIDDEN',
     );
+    expect(await db.persistedRequest(draft.id)).toEqual(stored);
+    expect(await db.persistedLoan(loanId)).toEqual(loan);
+    const next = await ok<RequestDetails>(
+      await post(app, listPath, ids.userA, { loanId }),
+      201,
+    );
+    expect(next.id).not.toBe(draft.id);
+    expect(next.status).toBe('DRAFT');
+    await checkPersisted(next, 1, 1);
   });
 
   it('converts bounded paging and zoned ISO filters explicitly', async () => {

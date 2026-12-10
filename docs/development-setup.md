@@ -69,9 +69,11 @@ npm ci
 npm run start:dev
 ```
 
-Check `http://localhost:3000/api/v1/health`. The expected response is `{"status":"ok"}`.
+Check `http://127.0.0.1:3000/api/v1/health`. The expected response is `{"status":"ok"}`.
 
-`MOCK_AUTH_ENABLED` is validated and defaults to `false`. Mock authentication is a development-only configuration for a later phase; authentication is not implemented in Phase 1, and production configuration rejects `MOCK_AUTH_ENABLED=true`.
+The host application binds to `127.0.0.1` by default. `API_HOST` accepts an IPv4 or IPv6 address. Keep the loopback binding when using `MOCK_AUTH_ENABLED=true`. Mock identity defaults to disabled, and production configuration rejects enabling it. The [HTTP guide](http-api.md) describes the seeded development identities.
+
+The API Docker image explicitly sets `API_HOST=0.0.0.0` and `NODE_ENV=production` so Docker can route traffic to the listener. When publishing the container for local use, map the container port to host loopback with `-p 127.0.0.1:3000:3000`. If the API joins the existing Compose network, configure its database host as `sqlserver`. Use the host defaults when running Node directly on the host.
 
 ## Troubleshooting
 

@@ -2,7 +2,7 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
 
 type Reply =
-  | { type: 'ready'; port?: number }
+  | { type: 'ready'; port?: number; host?: string }
   | { type: 'response'; status: number; body: string }
   | { type: 'response-error' };
 
@@ -37,12 +37,20 @@ function receive(
 export async function startNativeApp(
   mode: 'inject' | 'listen',
   env: NodeJS.ProcessEnv = {},
+  cwd = process.cwd(),
 ) {
   const child = fork(
     join(process.cwd(), 'test/support/native-app.cjs'),
     [mode],
     {
-      env: { ...process.env, API_PREFIX: 'api/v1', ...env },
+      cwd,
+      env: {
+        ...process.env,
+        API_PREFIX: 'api/v1',
+        API_HOST: '127.0.0.1',
+        PORT: '0',
+        ...env,
+      },
       execArgv: [],
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     },
@@ -59,6 +67,7 @@ export async function startNativeApp(
     throw error;
   }
   return {
+    host: ready.type === 'ready' ? ready.host : undefined,
     url:
       ready.type === 'ready' && ready.port
         ? `http://127.0.0.1:${ready.port}`

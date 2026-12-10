@@ -1,6 +1,6 @@
 # Loan rescheduling HTTP API
 
-The default base URL is `http://localhost:3000/api/v1`. The [request examples](api-examples.http) use development seed IDs and cover successful and rejected workflows, invalid transitions, unauthorized access, and paginated filtering.
+The default base URL is `http://127.0.0.1:3000/api/v1`. The [request examples](api-examples.http) use development seed IDs and cover successful and rejected workflows, invalid transitions, unauthorized access, and paginated filtering.
 
 ## Run locally
 
@@ -10,7 +10,7 @@ Start the existing SQL Server Docker Compose service and wait for it to be healt
 NODE_ENV=development MOCK_AUTH_ENABLED=true npm run start:dev
 ```
 
-Open [Swagger UI](http://localhost:3000/api/v1/docs) or the [OpenAPI document](http://localhost:3000/api/v1/openapi.json). In Swagger, select **Authorize** and enter a development user UUID. Use the customer UUID for draft creation, editing, and submission. Switch to the reviewer UUID for review, approval or rejection, final terms, and finalization.
+Open [Swagger UI](http://127.0.0.1:3000/api/v1/docs) or the [OpenAPI document](http://127.0.0.1:3000/api/v1/openapi.json). In Swagger, select **Authorize** and enter a development user UUID. Use the customer UUID for draft creation, editing, and submission. Switch to the reviewer UUID for review, approval or rejection, final terms, and finalization.
 
 | Seeded record | UUID |
 | --- | --- |
@@ -23,6 +23,8 @@ Open [Swagger UI](http://localhost:3000/api/v1/docs) or the [OpenAPI document](h
 | Customer A's second active loan | `30000000-0000-4000-8000-000000000004` |
 
 Swagger is served in development and test. `X-User-Id` supplies a development mock identity when explicitly enabled. The API reads roles, active status, and ownership from persisted records. Mock identity is disabled by default, protected routes return 401 when it is off, and enabling it in production fails configuration validation. The health endpoint remains public.
+
+The local listener uses `API_HOST=127.0.0.1` by default. The runtime Docker image explicitly listens on container interfaces and defaults to production mode. Publish it on host loopback for local access. Keep the local loopback binding when mock identity is enabled.
 
 ## Endpoints
 
@@ -52,6 +54,7 @@ Paths are relative to `/api/v1`. Queries allow customers and reviewers subject t
 - Request statuses are `DRAFT`, `PENDING_REVIEW`, `UNDER_REVIEW`, `APPROVED`, `REJECTED`, and `RESCHEDULED`. The approval path ends after final terms are set and the request is finalized. Rejection is terminal. Sending identical final terms again succeeds with the original version, timestamps, and history.
 - List filters are `status`, `customerId`, `loanId`, `reviewerId`, `createdFrom`, and `createdTo`. Date bounds are inclusive and require an ISO timestamp with an explicit time zone. Sorting supports `createdAt`, `updatedAt`, `status`, and `outstandingDebt`. The sort direction accepts `ASC` and `DESC` case-insensitively. Defaults are page `1`, limit `20`, and `createdAt DESC` with `id DESC` breaking ties. The maximum limit is `100`.
 - Monetary fields are decimal strings in rials, for example `"9999999999999999999"`. Dates are ISO strings in UTC. Incomplete draft fields retain JSON `null`. List responses use `data` and `meta`, which includes `page`, `limit`, `total`, `totalPages`, `hasNextPage`, and `hasPreviousPage`.
+- Database writes use row locks and expected versions. The API has no client version precondition. Independent draft patches merge under the lock, and two different valid final-term changes can both succeed in serialized order. Identical concurrent terms advance the version once.
 
 ## Errors
 
@@ -71,14 +74,14 @@ Error responses contain `statusCode`, `code`, `message`, `timestamp`, `path`, an
 ## Verify manually
 
 ```bash
-curl -fsS http://localhost:3000/api/v1/health
-curl -fsS http://localhost:3000/api/v1/openapi.json
+curl -fsS http://127.0.0.1:3000/api/v1/health
+curl -fsS http://127.0.0.1:3000/api/v1/openapi.json
 curl -fsS -H 'X-User-Id: 20000000-0000-4000-8000-000000000001' \
-  http://localhost:3000/api/v1/loans/30000000-0000-4000-8000-000000000001
+  http://127.0.0.1:3000/api/v1/loans/30000000-0000-4000-8000-000000000001
 curl -fsS -G -H 'X-User-Id: 20000000-0000-4000-8000-000000000003' \
   --data-urlencode 'status=APPROVED' --data-urlencode 'sortBy=outstandingDebt' \
   --data-urlencode 'page=1' --data-urlencode 'limit=5' \
-  http://localhost:3000/api/v1/rescheduling-requests
+  http://127.0.0.1:3000/api/v1/rescheduling-requests
 ```
 
-Use a disposable local database for write examples if you need to preserve the state of your seeded loans. For automated verification, `npm run test:http` builds the service, runs the normal Fastify configuration under native Node, listens on an ephemeral loopback port, and provisions a dedicated SQL Server database for the workflow tests. The test removes its own database at teardown. The Jest regression suite also uses native Node for the public health test to exercise the actual middleware registration.
+Use a disposable local database for write examples when preserving the state of your seeded loans. For automated verification, `npm run test:http` builds the service, runs the normal Fastify configuration under native Node, listens on an ephemeral loopback port, and provisions disposable SQL Server databases for the workflow tests. The contention tests verify two independent blocked SQL sessions through `sys.dm_exec_requests` before releasing a held row lock. Use the existing Compose development administrator for database provisioning and lock observation. Rollback tests install short-lived triggers and a sequence in their own database. The test fixtures close connections and remove their own databases at teardown. The default Jest suite also runs the health regression using the real middleware registration.

@@ -7,6 +7,7 @@ import { createSqlServerDataSource } from '../../src/shared/infrastructure/datab
 import { SqlServerUnitOfWork } from '../../src/shared/infrastructure/database/sql-server-unit-of-work';
 
 export async function provisionTestDatabase(): Promise<{
+  name: string;
   source: DataSource;
   unitOfWork: SqlServerUnitOfWork;
   dispose: () => Promise<void>;
@@ -58,7 +59,7 @@ export async function provisionTestDatabase(): Promise<{
     );
     if (row?.name !== name)
       throw new Error('Unsafe integration database target.');
-    return { source, unitOfWork, dispose };
+    return { name, source, unitOfWork, dispose };
   } catch (error) {
     await dispose();
     throw error;
