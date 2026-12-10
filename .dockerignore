@@ -1,0 +1,17 @@
+node_modules
+dist
+coverage
+.git
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+credentials*
+.aws
+.ssh
+.npmrc
+secrets/
+npm-debug.log
