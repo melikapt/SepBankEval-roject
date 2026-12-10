@@ -18,6 +18,10 @@
     "start:prod": "node dist/main.js",
     "typecheck": "tsc --noEmit",
     "test": "jest",
+    "test:integration": "jest --config jest.integration.config.cjs --runInBand",
+    "migration:run": "npm run build && node dist/shared/infrastructure/database/database-cli.js run",
+    "migration:revert": "npm run build && node dist/shared/infrastructure/database/database-cli.js revert",
+    "seed:dev": "npm run build && node dist/shared/infrastructure/database/database-cli.js seed",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage"
   },

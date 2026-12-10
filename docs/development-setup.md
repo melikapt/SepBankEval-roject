@@ -57,7 +57,10 @@ docker compose exec -T sqlserver /bin/bash -c \
   "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"\$MSSQL_SA_PASSWORD\" -C -Q \"SELECT name FROM sys.databases WHERE name = N'loan_rescheduling'\""
 ```
 
-The expected result includes `loan_rescheduling`. The API does not connect to SQL Server in Phase 1; TypeORM connection and migrations are planned for Phase 3.
+The expected result includes `loan_rescheduling`. Run the migration and
+development seed commands in the [persistence guide](persistence.md) after
+creating the database. The health endpoint can start before database access is
+needed. TypeORM connects on the first persistence operation.
 
 ## Start and check the API
 
