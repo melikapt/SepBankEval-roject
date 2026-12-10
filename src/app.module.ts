@@ -2,8 +2,8 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import * as Joi from 'joi';
 import { databaseEnvironmentFields } from './config/database-environment';
-import { LoansApplicationModule } from './modules/loans/loans-application.module';
-import { ReschedulingApplicationModule } from './modules/rescheduling/rescheduling-application.module';
+import { LoansHttpModule } from './modules/loans/presentation/loans-http.module';
+import { ReschedulingHttpModule } from './modules/rescheduling/presentation/rescheduling-http.module';
 import { HealthController } from './shared/presentation/health.controller';
 
 @Module({
@@ -25,8 +25,8 @@ import { HealthController } from './shared/presentation/health.controller';
           }),
       }),
     }),
-    LoansApplicationModule,
-    ReschedulingApplicationModule,
+    LoansHttpModule,
+    ReschedulingHttpModule,
   ],
   controllers: [HealthController],
 })

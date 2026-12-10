@@ -1,36 +1,20 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import {
-  FastifyAdapter,
-  NestFastifyApplication,
-} from '@nestjs/platform-fastify';
-import { AppModule } from '../src/app.module';
+import { startNativeApp, type NativeApp } from './support/native-app';
 
 describe('Application foundation (e2e)', () => {
-  let app: NestFastifyApplication;
+  let app: NativeApp;
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication<NestFastifyApplication>(
-      // Phase 1 has no Nest middleware; skipMiddie avoids loading its ESM-only
-      // path-to-regexp dependency through Jest's CommonJS runtime.
-      new FastifyAdapter({ skipMiddie: true }),
-    );
-    app.setGlobalPrefix('api/v1');
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
-  });
+    app = await startNativeApp('inject', { MOCK_AUTH_ENABLED: 'false' });
+  }, 15000);
 
   afterAll(async () => {
-    await app.close();
+    await app?.close();
   });
 
   it('serves the health endpoint through Fastify', async () => {
     const response = await app.inject({ method: 'GET', url: '/api/v1/health' });
 
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ status: 'ok' });
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.body)).toEqual({ status: 'ok' });
   });
 });

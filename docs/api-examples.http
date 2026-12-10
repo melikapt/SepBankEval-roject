@@ -1,0 +1,123 @@
+@base = http://localhost:3000/api/v1
+@customerA = 20000000-0000-4000-8000-000000000001
+@customerB = 20000000-0000-4000-8000-000000000002
+@reviewerA = 20000000-0000-4000-8000-000000000003
+@reviewerB = 20000000-0000-4000-8000-000000000004
+@customerRecord = 10000000-0000-4000-8000-000000000001
+@approvalLoan = 30000000-0000-4000-8000-000000000001
+@rejectionLoan = 30000000-0000-4000-8000-000000000004
+
+### Public health
+GET {{base}}/health
+
+### Customer A's loans
+GET {{base}}/customers/{{customerRecord}}/loans
+X-User-Id: {{customerA}}
+
+### Loan details
+GET {{base}}/loans/{{approvalLoan}}
+X-User-Id: {{customerA}}
+
+### Approval workflow, step 1 - create a partial draft (201)
+# @name approvalDraft
+POST {{base}}/rescheduling-requests
+X-User-Id: {{customerA}}
+Content-Type: application/json
+
+{
+  "loanId": "{{approvalLoan}}",
+  "proposedPeriodMonths": 18
+}
+
+### Invalid transition - review before submission (409)
+POST {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}/start-review
+X-User-Id: {{reviewerA}}
+
+### Unauthorized access - a different customer (403)
+GET {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}
+X-User-Id: {{customerB}}
+
+### Unauthenticated access - missing X-User-Id (401)
+GET {{base}}/loans/{{approvalLoan}}
+
+### Approval workflow, step 2 - complete the draft
+PATCH {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}
+X-User-Id: {{customerA}}
+Content-Type: application/json
+
+{
+  "reason": "Temporary reduction in monthly income",
+  "proposedConditions": "Monthly installments"
+}
+
+### Approval workflow, step 3 - submit
+POST {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}/submit
+X-User-Id: {{customerA}}
+
+### Approval workflow, step 4 - assign Reviewer A and start review
+POST {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}/start-review
+X-User-Id: {{reviewerA}}
+
+### Unauthorized write - unassigned reviewer (403)
+POST {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}/approve
+X-User-Id: {{reviewerB}}
+
+### Approval workflow, step 5 - approve
+POST {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}/approve
+X-User-Id: {{reviewerA}}
+
+### Approval workflow, step 6 - set final terms
+PUT {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}/final-terms
+X-User-Id: {{reviewerA}}
+Content-Type: application/json
+
+{
+  "periodMonths": 24,
+  "conditions": "Monthly installments over 24 months"
+}
+
+### Approval workflow, step 7 - finalize
+POST {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}/finalize
+X-User-Id: {{reviewerA}}
+
+### Retrieve the finalized request
+GET {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}
+X-User-Id: {{customerA}}
+
+### Read ordered history
+GET {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}/history
+X-User-Id: {{customerA}}
+
+### Rejection workflow, step 1 - create a complete draft on the second loan
+# @name rejectionDraft
+POST {{base}}/rescheduling-requests
+X-User-Id: {{customerA}}
+Content-Type: application/json
+
+{
+  "loanId": "{{rejectionLoan}}",
+  "reason": "Changed household income",
+  "proposedPeriodMonths": 20,
+  "proposedConditions": "Quarterly installments"
+}
+
+### Rejection workflow, step 2 - submit
+POST {{base}}/rescheduling-requests/{{rejectionDraft.response.body.$.id}}/submit
+X-User-Id: {{customerA}}
+
+### Rejection workflow, step 3 - start review
+POST {{base}}/rescheduling-requests/{{rejectionDraft.response.body.$.id}}/start-review
+X-User-Id: {{reviewerA}}
+
+### Rejection workflow, step 4 - reject with a reason
+POST {{base}}/rescheduling-requests/{{rejectionDraft.response.body.$.id}}/reject
+X-User-Id: {{reviewerA}}
+Content-Type: application/json
+
+{
+  "reason": "The proposed quarterly schedule is unsuitable."
+}
+
+### List rejected requests using filters and monetary sorting
+GET {{base}}/rescheduling-requests?status=REJECTED&customerId={{customerRecord}}&reviewerId={{reviewerA}}&createdFrom=2026-01-01T00:00:00.000Z&sortBy=outstandingDebt&sortOrder=ASC&page=1&limit=5
+X-User-Id: {{reviewerA}}
