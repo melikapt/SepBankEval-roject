@@ -10,6 +10,7 @@ import { CurrentActor } from '../../identity/presentation/current-actor';
 import { MockIdentityGuard } from '../../identity/presentation/mock-identity.guard';
 import { GetCustomerLoansHandler } from '../application/queries/get-customer-loans.handler';
 import { GetLoanHandler } from '../application/queries/get-loan.handler';
+import { CustomerLoansParamsDto } from './customer-loans-params.dto';
 import { LoanResponseDto } from './loan-response.dto';
 
 @ApiTags('Loans')
@@ -22,16 +23,31 @@ export class LoansController {
     private readonly loan: GetLoanHandler,
   ) {}
 
-  @Get('customers/:id/loans')
+  @Get('me/loans')
   @ApiOperation({
-    summary: 'List customer loans',
+    summary: 'List my loans',
     description:
-      'Customers can list only their own loans. Reviewers can read loans for review.',
+      'Lists loans for the customer linked to the authenticated user.',
   })
   @ApiOkResponse({ type: [LoanResponseDto] })
   @ApiOperationErrors('CUSTOMER_NOT_FOUND')
-  list(@Param() params: ResourceIdDto, @CurrentActor() actor: ActorContext) {
-    return this.customerLoans.execute({ customerId: params.id }, actor);
+  listMine(@CurrentActor() actor: ActorContext) {
+    return this.customerLoans.executeForCurrentCustomer(actor);
+  }
+
+  @Get('customers/:customerId/loans')
+  @ApiOperation({
+    summary: 'List customer loans',
+    description:
+      'Reviewers can use the customer record UUID to read loans for review. Customers can use GET /me/loans to list their own loans.',
+  })
+  @ApiOkResponse({ type: [LoanResponseDto] })
+  @ApiOperationErrors('CUSTOMER_NOT_FOUND')
+  list(
+    @Param() params: CustomerLoansParamsDto,
+    @CurrentActor() actor: ActorContext,
+  ) {
+    return this.customerLoans.execute(params, actor);
   }
 
   @Get('loans/:id')

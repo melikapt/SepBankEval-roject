@@ -9,6 +9,14 @@ import { EmptyBodyDto } from './dto/empty-body.dto';
 
 function validationException(errors: ValidationError[]): Error {
   const [field] = errors;
+  const message: unknown =
+    field?.contexts?.isDefined?.requiredFieldMessage ??
+    (field?.value === ''
+      ? field.contexts?.matches?.blankTextMessage
+      : undefined);
+  if (errors.length === 1 && typeof message === 'string') {
+    return new ApplicationError('VALIDATION_ERROR', message);
+  }
   // Missing or whitespace-only rejection text is a named business failure.
   if (
     errors.length === 1 &&
@@ -21,7 +29,7 @@ function validationException(errors: ValidationError[]): Error {
   ) {
     return new ApplicationError(
       'REJECTION_REASON_REQUIRED',
-      'Rejection requires a reason.',
+      'دلیل رد درخواست را وارد کنید.',
     );
   }
   return new BadRequestException();

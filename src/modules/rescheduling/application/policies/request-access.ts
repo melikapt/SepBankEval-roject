@@ -17,7 +17,7 @@ export async function findRequest(
   if (request === null)
     throw new ApplicationError(
       'REQUEST_NOT_FOUND',
-      'The rescheduling request does not exist.',
+      'درخواستی با این شناسه یافت نشد.',
     );
   return request;
 }

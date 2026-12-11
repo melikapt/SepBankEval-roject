@@ -26,7 +26,7 @@ export async function resolveActor(
   if (actor === null) {
     throw new ApplicationError(
       'UNAUTHENTICATED',
-      'The actor could not be authenticated.',
+      'احراز هویت ناموفق بود. لطفاً شناسهٔ کاربری خود را بررسی کنید.',
     );
   }
   if (!actor.isActive) {
@@ -43,7 +43,10 @@ export function requireReviewer(actor: User): void {
 
 export function requireCustomer(actor: User): void {
   if (actor.role !== UserRole.CUSTOMER) {
-    throw new ApplicationError('FORBIDDEN', 'A customer is required.');
+    throw new ApplicationError(
+      'FORBIDDEN',
+      'این بخش فقط برای مشتریان در دسترس است.',
+    );
   }
 }
 
@@ -59,7 +62,7 @@ export function requireCustomerVisibility(
   if (actor.role === UserRole.CUSTOMER && actor.customerId !== customerId) {
     throw new ApplicationError(
       'FORBIDDEN',
-      'The resource belongs to another customer.',
+      'شما به اطلاعات و درخواست های دیگران دسترسی ندارید.',
     );
   }
 }

@@ -271,7 +271,8 @@ The default base URL is `http://127.0.0.1:3000/api/v1`. Each `:id` is a UUID for
 
 | Method | Path | Purpose and authorization | Input | Success and key business errors |
 | --- | --- | --- | --- | --- |
-| GET | `/customers/:id/loans` | List loans for the customer record ID. Owner or reviewer. | Path customer ID | `200` Loan array. `404` customer missing. |
+| GET | `/me/loans` | List the signed-in customer's loans. Customer. | No input beyond authentication | `200` Loan array. `403` reviewer. `404` customer missing. |
+| GET | `/customers/:customerId/loans` | List loans for the customer record ID. Owner or reviewer. | Path `customerId` | `200` Loan array. `404` customer missing. |
 | GET | `/loans/:id` | Read a loan. Owner or reviewer. | Path loan ID | `200` Loan. `404` loan missing. |
 | POST | `/rescheduling-requests` | Create a draft for an owned loan. Customer. | `loanId` and optional draft fields | `201` Request. `404` loan missing, `409` duplicate in-progress request, `422` ineligible loan. |
 | PATCH | `/rescheduling-requests/:id` | Edit a draft. Owning customer. | Path request ID and draft fields | `200` Request. `404` request missing, `409` wrong status, `422` ineligible loan. |
@@ -383,7 +384,7 @@ NODE_ENV=development MOCK_AUTH_ENABLED=true npm run start:prod
 
 `start:prod` runs `dist/main.js` once and uses the supplied `NODE_ENV`. Migration and seed scripts compile the output. If starting independently without `dist`, run `npm run build` first. In another terminal, confirm health with `curl -fsS http://127.0.0.1:3000/api/v1/health`, then open [Swagger UI](http://127.0.0.1:3000/api/v1/docs). Health verifies the HTTP process. A protected seeded loan read also exercises database connectivity.
 
-In Swagger, choose **Authorize** and enter a seeded user UUID for `X-User-Id`.
+In Swagger, choose **Authorize** and enter the seeded Customer A user UUID for `X-User-Id`. Run **List my loans** (`GET /me/loans`) to find an active loan and use its `id` as `loanId` for a draft. After switching to a reviewer, you can copy `customerId` from a rescheduling request response into **List customer loans**.
 
 | Seeded record | UUID |
 | --- | --- |

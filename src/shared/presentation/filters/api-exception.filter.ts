@@ -44,7 +44,7 @@ const internalError: ErrorResponse = {
 const transportErrors: Partial<
   Record<number, Omit<ErrorResponse, 'statusCode'>>
 > = {
-  400: { code: 'VALIDATION_ERROR', message: 'The request input is invalid.' },
+  400: { code: 'VALIDATION_ERROR', message: 'اطلاعات ارسالی نامعتبر است.' },
   401: { code: 'UNAUTHENTICATED', message: 'Authentication is required.' },
   403: { code: 'FORBIDDEN', message: 'The operation is forbidden.' },
   404: { code: 'NOT_FOUND', message: 'The route does not exist.' },

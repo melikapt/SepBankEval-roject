@@ -15,8 +15,12 @@
 GET {{base}}/health
 
 ### Customer A's loans
-GET {{base}}/customers/{{customerRecord}}/loans
+GET {{base}}/me/loans
 X-User-Id: {{customerA}}
+
+### Reviewer lists loans for Customer A's customer record
+GET {{base}}/customers/{{customerRecord}}/loans
+X-User-Id: {{reviewerA}}
 
 ### Loan details
 # @name loanBefore

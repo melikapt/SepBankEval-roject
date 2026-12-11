@@ -67,6 +67,11 @@ type TransitionChanges = Partial<
 type Milestone =
   'submittedAt' | 'reviewStartedAt' | 'decidedAt' | 'finalizedAt';
 
+const startReviewStatusMessages: Readonly<Partial<Record<Status, string>>> = {
+  [Status.UNDER_REVIEW]: 'بررسی این درخواست قبلاً آغاز شده است.',
+  [Status.RESCHEDULED]: 'این درخواست نهایی شده و قابل بررسی مجدد نیست.',
+};
+
 export class LoanReschedulingRequest {
   #state: RequestState;
   #pending: ReschedulingStatusHistory[] = [];
@@ -219,7 +224,10 @@ export class LoanReschedulingRequest {
     currentDebt: Money,
     action: RequestAction,
   ): void {
-    this.#requireStatus(Status.DRAFT);
+    this.#requireStatus(
+      Status.DRAFT,
+      'ویرایش درخواست فقط در وضعیت پیش‌نویس امکان‌پذیر است.',
+    );
     assertCustomer(action.actor, this.#state.customerId);
     const draft = validateDraft({
       reason: patch.reason === undefined ? this.#state.reason : patch.reason,
@@ -241,12 +249,12 @@ export class LoanReschedulingRequest {
   }
 
   submit(currentDebt: Money, action: StatusAction): void {
-    this.#requireStatus(Status.DRAFT);
+    this.#requireStatus(Status.DRAFT, 'این درخواست قبلاً ارسال شده است.');
     assertCustomer(action.actor, this.#state.customerId);
     if (!this.isComplete()) {
       throw new DomainError(
         'INCOMPLETE_REQUEST',
-        'Submission requires a reason and complete proposed terms.',
+        'برای ارسال، دلیل درخواست، مدت بازپرداخت و شرایط پیشنهادی را وارد کنید.',
       );
     }
     this.#transition(Status.PENDING_REVIEW, 'submittedAt', action, {
@@ -255,7 +263,10 @@ export class LoanReschedulingRequest {
   }
 
   startReview(action: StatusAction): void {
-    this.#requireStatus(Status.PENDING_REVIEW);
+    this.#requireStatus(
+      Status.PENDING_REVIEW,
+      startReviewStatusMessages[this.status],
+    );
     assertRole(action.actor, UserRole.REVIEWER);
     this.#transition(Status.UNDER_REVIEW, 'reviewStartedAt', action, {
       reviewerId: action.actor.id,
@@ -263,13 +274,23 @@ export class LoanReschedulingRequest {
   }
 
   approve(action: StatusAction): void {
-    this.#requireStatus(Status.UNDER_REVIEW);
+    this.#requireStatus(
+      Status.UNDER_REVIEW,
+      this.status === Status.REJECTED
+        ? 'این درخواست رد شده و دیگر قابل تأیید نیست.'
+        : undefined,
+    );
     this.#assertAssignedReviewer(action.actor);
     this.#transition(Status.APPROVED, 'decidedAt', action);
   }
 
   reject(reason: string, action: StatusAction): void {
-    this.#requireStatus(Status.UNDER_REVIEW);
+    this.#requireStatus(
+      Status.UNDER_REVIEW,
+      this.status === Status.RESCHEDULED
+        ? 'این درخواست نهایی شده و دیگر قابل رد نیست.'
+        : 'رد درخواست فقط در وضعیت «در حال بررسی» امکان‌پذیر است.',
+    );
     this.#assertAssignedReviewer(action.actor);
     this.#transition(Status.REJECTED, 'decidedAt', action, {
       rejectionReason: rejectionReason(reason),
@@ -277,7 +298,10 @@ export class LoanReschedulingRequest {
   }
 
   setFinalTerms(terms: RepaymentTerms, action: RequestAction): void {
-    this.#requireStatus(Status.APPROVED);
+    this.#requireStatus(
+      Status.APPROVED,
+      'ثبت شرایط نهایی فقط برای درخواست‌های تأییدشده امکان‌پذیر است.',
+    );
     this.#assertAssignedReviewer(action.actor);
     const finalTerms = RepaymentTerms.validated(terms);
     if (this.#state.finalTerms?.equals(finalTerms)) {
@@ -291,7 +315,12 @@ export class LoanReschedulingRequest {
   }
 
   finalTermsForFinalization(actor: User): RepaymentTerms {
-    this.#requireStatus(Status.APPROVED);
+    this.#requireStatus(
+      Status.APPROVED,
+      this.status === Status.RESCHEDULED
+        ? 'این درخواست قبلاً نهایی شده است.'
+        : 'نهایی‌سازی فقط برای درخواست‌های تأییدشده امکان‌پذیر است.',
+    );
     this.#assertAssignedReviewer(actor);
     if (this.#state.finalTerms === null) {
       throw new DomainError(
@@ -377,11 +406,11 @@ export class LoanReschedulingRequest {
     };
   }
 
-  #requireStatus(expected: Status): void {
+  #requireStatus(expected: Status, message?: string): void {
     if (this.status !== expected) {
       throw new DomainError(
         'INVALID_TRANSITION',
-        `Operation requires ${expected}; request is ${this.status}.`,
+        message ?? `Operation requires ${expected}; request is ${this.status}.`,
       );
     }
   }

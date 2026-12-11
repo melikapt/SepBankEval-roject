@@ -15,7 +15,7 @@ export function rejectionReason(value: string | null | undefined): string {
   ) {
     throw new DomainError(
       'REJECTION_REASON_REQUIRED',
-      'Rejection requires a reason.',
+      'دلیل رد درخواست را وارد کنید.',
     );
   }
   return requiredText(value, 'Rejection reason', MAX_REQUEST_REASON_LENGTH);

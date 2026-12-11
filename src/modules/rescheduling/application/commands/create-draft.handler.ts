@@ -1,4 +1,7 @@
-import { ApplicationError } from '../../../../shared/application/errors/application-error';
+import {
+  activeRequestExistsMessage,
+  ApplicationError,
+} from '../../../../shared/application/errors/application-error';
 import { runAsActor } from '../../../../shared/application/services/run-as-actor';
 import {
   requireCustomer,
@@ -32,7 +35,7 @@ export class CreateDraftHandler {
         if (await requests.hasInProgressForLoan(loan.id)) {
           throw new ApplicationError(
             'ACTIVE_REQUEST_EXISTS',
-            'An in-progress request already exists for this loan.',
+            activeRequestExistsMessage,
           );
         }
 

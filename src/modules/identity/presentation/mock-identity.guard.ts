@@ -19,10 +19,15 @@ import {
   resolveActor,
   type ActorContext,
 } from '../application/policies/actor-policy';
-import type { UserRole } from '../domain/user-role';
+import { UserRole } from '../domain/user-role';
 
 export const MOCK_USER_HEADER = 'X-User-Id';
 export const RequireRoles = Reflector.createDecorator<readonly UserRole[]>();
+
+const requiredRoleMessages: Record<UserRole, string> = {
+  [UserRole.CUSTOMER]: 'این بخش فقط برای مشتریان در دسترس است.',
+  [UserRole.REVIEWER]: 'فقط کارشناسان مجاز می توانند این عملیات را انجام دهند',
+};
 
 export type AuthenticatedRequest = FastifyRequest & {
   actorContext?: ActorContext;
@@ -44,7 +49,7 @@ export class MockIdentityGuard implements CanActivate {
     ) {
       throw new ApplicationError(
         'UNAUTHENTICATED',
-        'Mock authentication is unavailable.',
+        'احراز هویت برای این بخش در حال حاضر فعال نیست.',
       );
     }
 
@@ -53,7 +58,7 @@ export class MockIdentityGuard implements CanActivate {
     if (typeof header !== 'string') {
       throw new ApplicationError(
         'UNAUTHENTICATED',
-        'A single X-User-Id header is required.',
+        'برای دسترسی به این بخش، لطفاً ابتدا احراز هویت کنید.',
       );
     }
 
@@ -66,9 +71,12 @@ export class MockIdentityGuard implements CanActivate {
         context.getClass(),
       ]);
       if (roles && !roles.includes(actor.role)) {
+        const requiredRole = roles.length === 1 ? roles[0] : undefined;
         throw new ApplicationError(
           'FORBIDDEN',
-          'The actor does not have the required role.',
+          requiredRole
+            ? requiredRoleMessages[requiredRole]
+            : 'شما مجوز انجام این عملیات را ندارید.',
         );
       }
       request.actorContext = { userId: actor.id };

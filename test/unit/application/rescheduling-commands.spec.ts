@@ -116,6 +116,7 @@ describe('Create draft', () => {
     );
     await expect(f.create.execute({ loanId }, owner)).rejects.toMatchObject({
       code: 'ACTIVE_REQUEST_EXISTS',
+      message: 'برای این وام یک درخواست باز وجود دارد.',
     });
     expect(f.uow.requests.size).toBe(0);
   });
@@ -335,7 +336,10 @@ describe('Reviewer actions', () => {
     const { id } = await f.reviewingRequest();
     await expect(
       f.reject.execute({ requestId: id, reason: '  ' }, reviewer),
-    ).rejects.toMatchObject({ code: 'REJECTION_REASON_REQUIRED' });
+    ).rejects.toMatchObject({
+      code: 'REJECTION_REASON_REQUIRED',
+      message: 'دلیل رد درخواست را وارد کنید.',
+    });
     const result = await f.reject.execute(
       { requestId: id, reason: 'Declined' },
       reviewer,

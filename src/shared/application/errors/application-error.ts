@@ -48,13 +48,15 @@ const domainCodes: Record<DomainErrorCode, ApplicationErrorCode> = {
 };
 
 const internalMessage = 'The operation could not be completed.';
+export const activeRequestExistsMessage =
+  'برای این وام یک درخواست باز وجود دارد.';
 const persistenceErrors: Record<
   PersistenceErrorCode,
   Readonly<{ code: ApplicationErrorCode; message: string }>
 > = {
   ACTIVE_REQUEST_EXISTS: {
     code: 'ACTIVE_REQUEST_EXISTS',
-    message: 'An in-progress request already exists for this loan.',
+    message: activeRequestExistsMessage,
   },
   CONCURRENT_MODIFICATION: {
     code: 'CONCURRENT_MODIFICATION',

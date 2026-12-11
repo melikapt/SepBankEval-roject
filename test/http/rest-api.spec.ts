@@ -94,15 +94,82 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       403,
       'FORBIDDEN',
     );
+    expect(
+      await ok(
+        await call(app, `/customers/${ids.customerA}/loans`, {
+          actor: ids.reviewerA,
+        }),
+      ),
+    ).toEqual(loans);
     await expectError(
-      await call(app, `/loans/${randomUUID()}`, { actor: ids.userA }),
-      404,
-      'LOAN_NOT_FOUND',
+      await call(app, '/customers/bad/loans', { actor: ids.reviewerA }),
+      400,
+      'VALIDATION_ERROR',
+    );
+    const missingCustomer = await call(
+      app,
+      `/customers/${randomUUID()}/loans`,
+      {
+        actor: ids.reviewerA,
+      },
+    );
+    const missingCustomerBody: unknown = await missingCustomer.clone().json();
+    await expectError(missingCustomer, 404, 'CUSTOMER_NOT_FOUND');
+    expect(missingCustomerBody).toHaveProperty(
+      'message',
+      'مشتری با این شناسه یافت نشد.',
+    );
+    const missingLoan = await call(app, `/loans/${randomUUID()}`, {
+      actor: ids.userA,
+    });
+    const missingLoanBody: unknown = await missingLoan.clone().json();
+    await expectError(missingLoan, 404, 'LOAN_NOT_FOUND');
+    expect(missingLoanBody).toHaveProperty(
+      'message',
+      'وامی با این شناسه یافت نشد.',
     );
     await expectError(
       await call(app, '/loans/bad?private=ignored', { actor: ids.userA }),
       400,
       'VALIDATION_ERROR',
+    );
+  });
+
+  it('lists only the loans linked to the signed-in customer', async () => {
+    const ownLoans = await ok<LoanDetails[]>(
+      await call(app, '/me/loans', { actor: ids.userA }),
+    );
+    expect(ownLoans.map(({ id }) => id)).toContain(exactLoanId);
+    expect(new Set(ownLoans.map(({ customerId }) => customerId))).toEqual(
+      new Set([ids.customerA]),
+    );
+    const otherLoans = await ok<LoanDetails[]>(
+      await call(app, `/me/loans?customerId=${ids.customerA}`, {
+        actor: ids.userB,
+      }),
+    );
+    expect(otherLoans).toEqual([
+      expect.objectContaining({
+        id: ids.activeLoanB,
+        customerId: ids.customerB,
+      }),
+    ]);
+    await expectError(await call(app, '/me/loans'), 401, 'UNAUTHENTICATED');
+    const unknownUser = await call(app, '/me/loans', { actor: ids.customerB });
+    const unknownUserBody: unknown = await unknownUser.clone().json();
+    await expectError(unknownUser, 401, 'UNAUTHENTICATED');
+    expect(unknownUserBody).toHaveProperty(
+      'message',
+      'احراز هویت ناموفق بود. لطفاً شناسهٔ کاربری خود را بررسی کنید.',
+    );
+    const reviewerResponse = await call(app, '/me/loans', {
+      actor: ids.reviewerA,
+    });
+    const reviewerBody: unknown = await reviewerResponse.clone().json();
+    await expectError(reviewerResponse, 403, 'FORBIDDEN');
+    expect(reviewerBody).toHaveProperty(
+      'message',
+      'این بخش فقط برای مشتریان در دسترس است.',
     );
   });
 
@@ -204,12 +271,29 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       400,
       'VALIDATION_ERROR',
     );
-    await expectError(
-      await post(app, path + '/submit', ids.userA),
-      422,
-      'INCOMPLETE_REQUEST',
+    const incompleteDraft = await post(app, path + '/submit', ids.userA);
+    const incompleteDraftBody: unknown = await incompleteDraft.clone().json();
+    await expectError(incompleteDraft, 422, 'INCOMPLETE_REQUEST');
+    expect(incompleteDraftBody).toHaveProperty(
+      'message',
+      'برای ارسال، دلیل درخواست، مدت بازپرداخت و شرایط پیشنهادی را وارد کنید.',
     );
     await checkPersisted(draft, 1, 1);
+
+    const missingDraftPath = requestPath(randomUUID());
+    const missingDraftResponses = [
+      await call(app, missingDraftPath, {
+        actor: ids.userA,
+        method: 'PATCH',
+        json: { reason: 'Reason' },
+      }),
+      await post(app, missingDraftPath + '/submit', ids.userA),
+    ];
+    for (const response of missingDraftResponses) {
+      const body: unknown = await response.clone().json();
+      await expectError(response, 404, 'REQUEST_NOT_FOUND');
+      expect(body).toHaveProperty('message', 'درخواستی با این شناسه یافت نشد.');
+    }
 
     const patch = (json: object) =>
       call(app, path, { actor: ids.userA, method: 'PATCH', json });
@@ -238,10 +322,38 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       reason: 'Reason',
     });
     await checkPersisted(cleared, 4, 1);
-    await expectError(
-      await patch({ proposedConditions: '' }),
-      400,
-      'VALIDATION_ERROR',
+    const blankReason = await patch({
+      reason: '',
+      proposedPeriodMonths: 18,
+      proposedConditions: 'Monthly installments',
+    });
+    const blankReasonBody: unknown = await blankReason.clone().json();
+    await expectError(blankReason, 400, 'VALIDATION_ERROR');
+    expect(blankReasonBody).toHaveProperty(
+      'message',
+      'دلیل درخواست نمی‌تواند خالی باشد.',
+    );
+    const blankConditions = await patch({
+      reason: 'Temporary reduction in monthly income',
+      proposedPeriodMonths: 6,
+      proposedConditions: '',
+    });
+    const blankConditionsBody: unknown = await blankConditions.clone().json();
+    await expectError(blankConditions, 400, 'VALIDATION_ERROR');
+    expect(blankConditionsBody).toHaveProperty(
+      'message',
+      'شرایط پیشنهادی بازپرداخت نمی‌تواند خالی باشد.',
+    );
+    const malformedPatch = await call(app, path, {
+      actor: ids.userA,
+      method: 'PATCH',
+      raw: '{"reason":"Temporary reduction in monthly income","proposedPeriodMonths": ,"proposedConditions":"wdqd"}',
+    });
+    const malformedPatchBody: unknown = await malformedPatch.clone().json();
+    await expectError(malformedPatch, 400, 'VALIDATION_ERROR');
+    expect(malformedPatchBody).toHaveProperty(
+      'message',
+      'اطلاعات ارسالی نامعتبر است.',
     );
     await expectError(await patch({ version: 3 }), 400, 'VALIDATION_ERROR');
     await checkPersisted(cleared, 4, 1);
@@ -274,15 +386,40 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       outstandingDebt: exactDebt,
       updatedAt: submitted.submittedAt,
     });
+    const repeatedSubmit = await post(app, path + '/submit', ids.userA);
+    const repeatedSubmitBody: unknown = await repeatedSubmit.clone().json();
+    await expectError(repeatedSubmit, 409, 'INVALID_STATUS_TRANSITION');
+    expect(repeatedSubmitBody).toHaveProperty(
+      'message',
+      'این درخواست قبلاً ارسال شده است.',
+    );
+    const duplicateDraft = await post(app, listPath, ids.userA, {
+      loanId: exactLoanId,
+    });
+    const duplicateDraftBody: unknown = await duplicateDraft.clone().json();
+    await expectError(duplicateDraft, 409, 'ACTIVE_REQUEST_EXISTS');
+    expect(duplicateDraftBody).toHaveProperty(
+      'message',
+      'برای این وام یک درخواست باز وجود دارد.',
+    );
+    const pendingEdit = await patch({ reason: 'Updated reason' });
+    const pendingEditBody: unknown = await pendingEdit.clone().json();
+    await expectError(pendingEdit, 409, 'INVALID_STATUS_TRANSITION');
+    expect(pendingEditBody).toHaveProperty(
+      'message',
+      'ویرایش درخواست فقط در وضعیت پیش‌نویس امکان‌پذیر است.',
+    );
     await checkPersisted(submitted, 7, 2);
-    await expectError(
-      await call(app, path + '/start-review', {
-        actor: ids.userA,
-        method: 'POST',
-        headers: { 'X-User-Role': 'REVIEWER' },
-      }),
-      403,
-      'FORBIDDEN',
+    const customerReview = await call(app, path + '/start-review', {
+      actor: ids.userA,
+      method: 'POST',
+      headers: { 'X-User-Role': 'REVIEWER' },
+    });
+    const customerReviewBody: unknown = await customerReview.clone().json();
+    await expectError(customerReview, 403, 'FORBIDDEN');
+    expect(customerReviewBody).toHaveProperty(
+      'message',
+      'فقط کارشناسان مجاز می توانند این عملیات را انجام دهند',
     );
     const review = await ok<RequestDetails>(
       await post(app, path + '/start-review', ids.reviewerA),
@@ -292,6 +429,40 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       reviewerId: ids.reviewerA,
       updatedAt: review.reviewStartedAt,
     });
+    const repeatedReview = await post(
+      app,
+      path + '/start-review',
+      ids.reviewerA,
+    );
+    const repeatedReviewBody: unknown = await repeatedReview.clone().json();
+    await expectError(repeatedReview, 409, 'INVALID_STATUS_TRANSITION');
+    expect(repeatedReviewBody).toHaveProperty(
+      'message',
+      'بررسی این درخواست قبلاً آغاز شده است.',
+    );
+    const finalizeUnderReview = await post(
+      app,
+      path + '/finalize',
+      ids.reviewerA,
+    );
+    const finalizeUnderReviewBody: unknown = await finalizeUnderReview
+      .clone()
+      .json();
+    await expectError(finalizeUnderReview, 409, 'INVALID_STATUS_TRANSITION');
+    expect(finalizeUnderReviewBody).toHaveProperty(
+      'message',
+      'نهایی‌سازی فقط برای درخواست‌های تأییدشده امکان‌پذیر است.',
+    );
+    const termsUnderReview = await putTerms(db, path, {
+      periodMonths: 36,
+      conditions: 'Final monthly terms',
+    });
+    const termsUnderReviewBody: unknown = await termsUnderReview.clone().json();
+    await expectError(termsUnderReview, 409, 'INVALID_STATUS_TRANSITION');
+    expect(termsUnderReviewBody).toHaveProperty(
+      'message',
+      'ثبت شرایط نهایی فقط برای درخواست‌های تأییدشده امکان‌پذیر است.',
+    );
     await checkPersisted(review, 8, 3);
     await expectError(
       await post(app, path + '/approve', ids.reviewerB),
@@ -318,14 +489,29 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       400,
       'VALIDATION_ERROR',
     );
-    await expectError(
-      await call(app, path + '/final-terms', {
-        method: 'PUT',
-        actor: ids.reviewerA,
-        json: { periodMonths: 24 },
-      }),
-      400,
-      'VALIDATION_ERROR',
+    const missingConditions = await call(app, path + '/final-terms', {
+      method: 'PUT',
+      actor: ids.reviewerA,
+      json: { periodMonths: 10 },
+    });
+    const missingConditionsBody: unknown = await missingConditions
+      .clone()
+      .json();
+    await expectError(missingConditions, 400, 'VALIDATION_ERROR');
+    expect(missingConditionsBody).toHaveProperty(
+      'message',
+      'شرایط نهایی بازپرداخت را وارد کنید.',
+    );
+    const missingPeriod = await call(app, path + '/final-terms', {
+      method: 'PUT',
+      actor: ids.reviewerA,
+      json: { conditions: 'Monthly installments over 24 months' },
+    });
+    const missingPeriodBody: unknown = await missingPeriod.clone().json();
+    await expectError(missingPeriod, 400, 'VALIDATION_ERROR');
+    expect(missingPeriodBody).toHaveProperty(
+      'message',
+      'مدت بازپرداخت نهایی را به ماه وارد کنید.',
     );
     await checkPersisted(decision, 9, 4);
 
@@ -436,10 +622,38 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       total: 1,
       totalPages: 1,
     });
-    await expectError(
-      await post(app, path + '/finalize', ids.reviewerA),
-      409,
-      'INVALID_STATUS_TRANSITION',
+    const repeatedFinalization = await post(
+      app,
+      path + '/finalize',
+      ids.reviewerA,
+    );
+    const repeatedFinalizationBody: unknown = await repeatedFinalization
+      .clone()
+      .json();
+    await expectError(repeatedFinalization, 409, 'INVALID_STATUS_TRANSITION');
+    expect(repeatedFinalizationBody).toHaveProperty(
+      'message',
+      'این درخواست قبلاً نهایی شده است.',
+    );
+    const reviewFinalized = await post(
+      app,
+      path + '/start-review',
+      ids.reviewerA,
+    );
+    const reviewFinalizedBody: unknown = await reviewFinalized.clone().json();
+    await expectError(reviewFinalized, 409, 'INVALID_STATUS_TRANSITION');
+    expect(reviewFinalizedBody).toHaveProperty(
+      'message',
+      'این درخواست نهایی شده و قابل بررسی مجدد نیست.',
+    );
+    const rejectFinalized = await post(app, path + '/reject', ids.reviewerA, {
+      reason: 'Declined',
+    });
+    const rejectFinalizedBody: unknown = await rejectFinalized.clone().json();
+    await expectError(rejectFinalized, 409, 'INVALID_STATUS_TRANSITION');
+    expect(rejectFinalizedBody).toHaveProperty(
+      'message',
+      'این درخواست نهایی شده و دیگر قابل رد نیست.',
     );
     await expectError(
       await patch({ reason: 'Reopen' }),
@@ -470,6 +684,15 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       201,
     );
     const path = requestPath(draft.id);
+    const rejectDraft = await post(app, path + '/reject', ids.reviewerA, {
+      reason: 'Declined',
+    });
+    const rejectDraftBody: unknown = await rejectDraft.clone().json();
+    await expectError(rejectDraft, 409, 'INVALID_STATUS_TRANSITION');
+    expect(rejectDraftBody).toHaveProperty(
+      'message',
+      'رد درخواست فقط در وضعیت «در حال بررسی» امکان‌پذیر است.',
+    );
     await checkPersisted(draft, 1, 1);
     const submitted = await ok<RequestDetails>(
       await post(app, path + '/submit', ids.userA),
@@ -481,10 +704,12 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
     expect(review.reviewerId).toBe(ids.reviewerA);
     await checkPersisted(review, 3, 3);
     for (const body of [undefined, {}, { reason: '  ' }, { reason: null }]) {
-      await expectError(
-        await post(app, path + '/reject', ids.reviewerA, body),
-        422,
-        'REJECTION_REASON_REQUIRED',
+      const response = await post(app, path + '/reject', ids.reviewerA, body);
+      const errorBody: unknown = await response.clone().json();
+      await expectError(response, 422, 'REJECTION_REASON_REQUIRED');
+      expect(errorBody).toHaveProperty(
+        'message',
+        'دلیل رد درخواست را وارد کنید.',
       );
     }
     await expectError(
@@ -539,13 +764,14 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
         reason,
       },
     ]);
-    for (const action of [
-      'submit',
-      'start-review',
-      'approve',
-      'reject',
-      'finalize',
-    ]) {
+    const approveRejected = await post(app, path + '/approve', ids.reviewerA);
+    const approveRejectedBody: unknown = await approveRejected.clone().json();
+    await expectError(approveRejected, 409, 'INVALID_STATUS_TRANSITION');
+    expect(approveRejectedBody).toHaveProperty(
+      'message',
+      'این درخواست رد شده و دیگر قابل تأیید نیست.',
+    );
+    for (const action of ['submit', 'start-review', 'reject', 'finalize']) {
       await expectError(
         await post(
           app,
@@ -650,7 +876,7 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
     );
   });
 
-  it('serves Swagger UI and a document describing all 13 authenticated operations', async () => {
+  it('serves Swagger UI and a document describing the authenticated operations', async () => {
     const ui = await call(app, '/docs');
     expect(ui.status).toBe(200);
     expect(await ui.text()).toContain('swagger-ui');
@@ -671,7 +897,8 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       protectedOperations.map(({ path, verb }) => `${verb} ${path}`).sort(),
     ).toEqual(
       [
-        'get /customers/{id}/loans',
+        'get /me/loans',
+        'get /customers/{customerId}/loans',
         'get /loans/{id}',
         'post /rescheduling-requests',
         'patch /rescheduling-requests/{id}',
@@ -694,6 +921,20 @@ describe('Compiled Fastify HTTP API with SQL Server', () => {
       expect(operation.responses).toHaveProperty('403');
     }
     expect(document.paths[prefix + '/health']?.get?.security).toBeUndefined();
+    expect(document.paths[prefix + '/me/loans']?.get?.parameters).toEqual([]);
+    expect(
+      document.paths[prefix + '/customers/{customerId}/loans']?.get?.parameters,
+    ).toEqual([
+      expect.objectContaining({
+        name: 'customerId',
+        in: 'path',
+        required: true,
+        schema: expect.objectContaining({
+          format: 'uuid',
+          example: ids.customerA,
+        }),
+      }),
+    ]);
     expect(document.components?.securitySchemes?.['X-User-Id']).toMatchObject({
       name: 'X-User-Id',
       in: 'header',

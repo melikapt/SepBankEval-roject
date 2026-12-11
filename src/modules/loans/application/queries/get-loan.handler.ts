@@ -21,7 +21,7 @@ export class GetLoanHandler {
       if (loan === null)
         throw new ApplicationError(
           'LOAN_NOT_FOUND',
-          'The loan does not exist.',
+          'وامی با این شناسه یافت نشد.',
         );
       const result = loanDetails(loan);
       requireCustomerVisibility(actor, result.customerId);

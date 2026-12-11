@@ -38,7 +38,9 @@ export class DraftFieldsDto implements DraftFieldsInput {
   @Transform(trimText)
   @IsOptional()
   @IsString()
-  @Matches(/\S/u)
+  @Matches(/\S/u, {
+    context: { blankTextMessage: 'دلیل درخواست نمی‌تواند خالی باشد.' },
+  })
   @MaxLength(MAX_REQUEST_REASON_LENGTH)
   reason?: string | null;
 
@@ -69,7 +71,11 @@ export class DraftFieldsDto implements DraftFieldsInput {
   @Transform(trimText)
   @IsOptional()
   @IsString()
-  @Matches(/\S/u)
+  @Matches(/\S/u, {
+    context: {
+      blankTextMessage: 'شرایط پیشنهادی بازپرداخت نمی‌تواند خالی باشد.',
+    },
+  })
   @MaxLength(MAX_REPAYMENT_CONDITIONS_LENGTH)
   proposedConditions?: string | null;
 }
@@ -117,7 +123,11 @@ export class SetFinalTermsDto implements Omit<
     maximum: MAX_SQL_INT,
     example: 24,
   })
-  @IsDefined()
+  @IsDefined({
+    context: {
+      requiredFieldMessage: 'مدت بازپرداخت نهایی را به ماه وارد کنید.',
+    },
+  })
   @IsInt()
   @Min(1)
   @Max(MAX_SQL_INT)
@@ -129,7 +139,11 @@ export class SetFinalTermsDto implements Omit<
     example: 'Monthly installments over 24 months',
   })
   @Transform(trimText)
-  @IsDefined()
+  @IsDefined({
+    context: {
+      requiredFieldMessage: 'شرایط نهایی بازپرداخت را وارد کنید.',
+    },
+  })
   @IsString()
   @Matches(/\S/u)
   @MaxLength(MAX_REPAYMENT_CONDITIONS_LENGTH)

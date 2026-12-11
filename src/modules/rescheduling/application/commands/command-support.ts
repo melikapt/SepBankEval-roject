@@ -51,7 +51,7 @@ export function draftPatch(input: DraftFieldsInput): DraftPatch {
 export async function lockLoan(loans: LoanRepository, loanId: string) {
   const loan = await loans.lockById(identifier(loanId, 'Loan ID'));
   if (loan === null)
-    throw new ApplicationError('LOAN_NOT_FOUND', 'The loan does not exist.');
+    throw new ApplicationError('LOAN_NOT_FOUND', 'وامی با این شناسه یافت نشد.');
   return loan;
 }
 
