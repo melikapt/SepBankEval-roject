@@ -7,6 +7,10 @@
 @approvalLoan = 30000000-0000-4000-8000-000000000001
 @rejectionLoan = 30000000-0000-4000-8000-000000000004
 
+# Run each section in order on a fresh development database. VS Code REST
+# Client stores the ID of each named creation response. In other clients,
+# copy the id from the 201 response into the corresponding request paths.
+
 ### Public health
 GET {{base}}/health
 
@@ -15,6 +19,7 @@ GET {{base}}/customers/{{customerRecord}}/loans
 X-User-Id: {{customerA}}
 
 ### Loan details
+# @name loanBefore
 GET {{base}}/loans/{{approvalLoan}}
 X-User-Id: {{customerA}}
 
@@ -67,25 +72,48 @@ POST {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}/approve
 X-User-Id: {{reviewerA}}
 
 ### Approval workflow, step 6 - set final terms
+# @name originalFinalTerms
 PUT {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}/final-terms
 X-User-Id: {{reviewerA}}
 Content-Type: application/json
 
 {
-  "periodMonths": 24,
-  "conditions": "Monthly installments over 24 months"
+  "periodMonths": 36,
+  "conditions": "Monthly installments over 36 months"
 }
 
-### Approval workflow, step 7 - finalize
+### Approval workflow, step 7 - retry the same terms with the same version (200)
+# @name repeatedFinalTerms
+PUT {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}/final-terms
+X-User-Id: {{reviewerA}}
+Content-Type: application/json
+
+{
+  "periodMonths": 36,
+  "conditions": "Monthly installments over 36 months"
+}
+
+### Approval workflow, step 8 - finalize
 POST {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}/finalize
 X-User-Id: {{reviewerA}}
 
 ### Retrieve the finalized request
+# @name finalizedRequest
 GET {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}
 X-User-Id: {{customerA}}
 
 ### Read ordered history
+# @name approvalHistory
 GET {{base}}/rescheduling-requests/{{approvalDraft.response.body.$.id}}/history
+X-User-Id: {{customerA}}
+
+### Verify the loan terms changed while debt stayed the same
+# @name loanAfter
+GET {{base}}/loans/{{approvalLoan}}
+X-User-Id: {{customerA}}
+
+### List the finalized request for the approval loan
+GET {{base}}/rescheduling-requests?status=RESCHEDULED&loanId={{approvalLoan}}&sortBy=createdAt&sortOrder=DESC&page=1&limit=5
 X-User-Id: {{customerA}}
 
 ### Rejection workflow, step 1 - create a complete draft on the second loan
@@ -117,6 +145,20 @@ Content-Type: application/json
 {
   "reason": "The proposed quarterly schedule is unsuitable."
 }
+
+### Retrieve the rejected request
+# @name rejectedRequest
+GET {{base}}/rescheduling-requests/{{rejectionDraft.response.body.$.id}}
+X-User-Id: {{customerA}}
+
+### Read ordered rejection history
+# @name rejectionHistory
+GET {{base}}/rescheduling-requests/{{rejectionDraft.response.body.$.id}}/history
+X-User-Id: {{customerA}}
+
+### Invalid transition - approving a rejected request (409)
+POST {{base}}/rescheduling-requests/{{rejectionDraft.response.body.$.id}}/approve
+X-User-Id: {{reviewerA}}
 
 ### List rejected requests using filters and monetary sorting
 GET {{base}}/rescheduling-requests?status=REJECTED&customerId={{customerRecord}}&reviewerId={{reviewerA}}&createdFrom=2026-01-01T00:00:00.000Z&sortBy=outstandingDebt&sortOrder=ASC&page=1&limit=5
